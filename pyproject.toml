@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-audit"
+dynamic = ["version"]
+description = "See which agents and subagents Claude Code ran, what each one did, and how risky each tool call was."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+keywords = ["claude-code", "ai-agents", "audit", "hooks", "subagents", "security"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: System :: Logging",
+]
+dependencies = []
+
+[project.scripts]
+agent-audit = "agent_audit.__main__:main"
+
+[tool.setuptools]
+packages = ["agent_audit"]
+
+[tool.setuptools.dynamic]
+version = {attr = "agent_audit.__version__"}
+
+[tool.setuptools.package-data]
+agent_audit = ["default_rules.json", "static/*.html"]

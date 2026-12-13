@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>agent-audit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --line: #e3e6eb; --text: #1d2330; --muted: #6b7385;
+    --accent: #2f5bd3; --accent-soft: #e8eefc; --err: #c2352b; --err-soft: #fdecea;
+    --sub: #7a4fd0; --sub-soft: #f1ebfc; --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161b; --panel: #1b1e25; --line: #2b303a; --text: #e4e7ee; --muted: #8b93a6;
+      --accent: #7ea0ff; --accent-soft: #1f2a44; --err: #ff7a6e; --err-soft: #3a1f1d;
+      --sub: #b89aff; --sub-soft: #2a2140;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 "Segoe UI", Vazirmatn, Tahoma, system-ui, sans-serif;
+         background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 14px; padding: 10px 16px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .3px; }
+  header .hint { color: var(--muted); font-size: 12px; }
+  input[type=search] { padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px;
+                       background: var(--bg); color: var(--text); min-width: 220px; }
+  label.chk { color: var(--muted); font-size: 13px; display: flex; gap: 5px; align-items: center; }
+  main { flex: 1; display: grid; grid-template-columns: 300px 360px minmax(0, 1fr); min-height: 0; }
+  @media (max-width: 1100px) { main { grid-template-columns: 220px 260px minmax(0, 1fr); } }
+  @media (max-width: 760px) {
+    header { flex-wrap: wrap; }
+    header .hint { display: none; }
+    main { display: flex; flex-direction: column; }
+    #sessions, #tree { max-height: 26vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    #detail { flex: 1; }
+  }
+  section { overflow: auto; border-right: 1px solid var(--line); min-height: 0; }
+  section:last-child { border-right: 0; }
+  .col-title { position: sticky; top: 0; background: var(--bg); padding: 8px 12px; font-size: 12px;
+               color: var(--muted); text-transform: uppercase; letter-spacing: .6px;
+               border-bottom: 1px solid var(--line); z-index: 1; display: flex; gap: 8px; align-items: center; }
+  .empty { padding: 24px 14px; color: var(--muted); }
+  .sess { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .sess:hover { background: var(--panel); }
+  .sess.sel { background: var(--accent-soft); }
+  .sess .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 11px; line-height: 18px;
+          background: var(--sub-soft); color: var(--sub); }
+  .pill.err { background: var(--err-soft); color: var(--err); }
+  .pill.main { background: var(--accent-soft); color: var(--accent); }
+  .shead { padding: 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .shead .t { font-weight: 600; font-size: 15px; }
+  .node { padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; }
+  .node:hover { background: var(--panel); }
+  .node.sel { background: var(--accent-soft); }
+  .node .d { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node .branch { color: var(--muted); font-family: var(--mono); margin-right: 4px; }
+  .detail-head { padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .detail-head h2 { margin: 0 0 4px; font-size: 16px; }
+  .block { margin: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .block > .h { padding: 7px 11px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line);
+                display: flex; justify-content: space-between; }
+  pre { margin: 0; padding: 9px 11px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word;
+        max-height: 420px; overflow: auto; unicode-bidi: plaintext; }
+  .tl { margin: 0 16px 24px; }
+  .it { border-left: 2px solid var(--line); padding: 4px 0 4px 14px; position: relative; }
+  .it::before { content: ""; position: absolute; left: -5px; top: 12px; width: 8px; height: 8px;
+                border-radius: 50%; background: var(--line); }
+  .it.tool::before { background: var(--accent); }
+  .it.err::before { background: var(--err); }
+  .it.spawn::before { background: var(--sub); }
+  .it.prompt::before { background: #d39a2f; }
+  .row { display: flex; gap: 8px; align-items: baseline; cursor: pointer; padding: 3px 0; }
+  .time { color: var(--muted); font: 11.5px var(--mono); min-width: 132px; white-space: nowrap; flex-shrink: 0; }
+  .name { font-weight: 600; font-family: var(--mono); font-size: 12.5px; }
+  .sum { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
+         font-family: var(--mono); font-size: 12px; unicode-bidi: plaintext; }
+  .body { display: none; margin: 4px 0 8px; }
+  .it.open .body { display: block; }
+  .body .block { margin: 6px 0; }
+  .say { padding: 4px 0; white-space: pre-wrap; unicode-bidi: plaintext; }
+  .say.prompt { color: var(--text); background: var(--bg); border-radius: 6px; padding: 6px 9px; }
+  .say.clamp { max-height: 7.5em; overflow: hidden; cursor: pointer; }
+  button.link { background: none; border: 1px solid var(--sub); color: var(--sub); border-radius: 6px;
+                padding: 1px 8px; font-size: 12px; cursor: pointer; }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin: 12px 16px 6px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+  .toolbar input[type=search] { min-width: 180px; }
+  select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; }
+  /* risk colours */
+  .risk { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 11px; line-height: 18px; font-weight: 600; white-space: nowrap; }
+  .risk.low { background: var(--line); color: var(--muted); }
+  .risk.medium { background: #fdf3d8; color: #8a6100; }
+  .risk.high { background: #fde5d4; color: #b4470b; }
+  .risk.critical { background: #c2352b; color: #fff; }
+  @media (prefers-color-scheme: dark) {
+    .risk.medium { background: #3b3115; color: #f0c45a; }
+    .risk.high { background: #43260f; color: #ff9d57; }
+    .risk.critical { background: #c2352b; color: #fff; }
+  }
+  .acc { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; font-size: 10.5px;
+         line-height: 16px; color: var(--muted); white-space: nowrap; }
+  .acc.Privileged, .acc.System { border-color: #b4470b; color: #b4470b; }
+  .acc.internal { border-style: dashed; }
+  .tags { display: inline-flex; gap: 4px; flex-shrink: 0; }
+  .it.r-medium::before { background: #d39a2f; }
+  .it.r-high::before { background: #e0752d; }
+  .it.r-critical::before { background: #c2352b; width: 10px; height: 10px; left: -6px; }
+  .reasons { margin: 0; padding: 8px 11px 8px 28px; font-size: 12.5px; }
+  .reasons li { margin: 2px 0; }
+  .reasons .rid { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+  .banner { padding: 8px 16px; background: var(--err-soft); color: var(--err); font-size: 12.5px; border-bottom: 1px solid var(--line); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>agent-audit</h1>
+  <span class="hint">What your Claude Code agents and subagents did</span>
+  <span style="flex:1"></span>
+  <input id="q" type="search" placeholder="Filter sessions…">
+  <label class="chk"><input id="onlySub" type="checkbox"> only with subagents</label>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main>
+  <section id="sessions"><div class="col-title">Sessions</div><div id="sessList" class="empty">Loading…</div></section>
+  <section id="tree"><div class="col-title">Agents</div><div id="treeBody" class="empty">Pick a session.</div></section>
+  <section id="detail"><div class="col-title">Activity</div><div id="detailBody" class="empty">Pick an agent.</div></section>
+</main>
+<script>
+"use strict";
+// All transcript text is untrusted data: only ever set it with textContent.
+const $ = (id) => document.getElementById(id);
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+async function api(path) {
+  const r = await fetch(path);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+const qs = (o) => new URLSearchParams(o).toString();
+function fmtTime(ts) {  // local date and time: 2026-12-12 13:08:05
+  if (!ts) return "";
+  const d = new Date(ts), p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function fmtDate(ts) { return ts ? new Date(ts).toLocaleString([], {hour12: false}) : ""; }
+function dur(a, b) {
+  if (!a || !b) return "";
+  let s = Math.round((new Date(b) - new Date(a)) / 1000);
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60); s %= 60;
+  return m < 60 ? `${m}m ${s}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+function projectName(p) { return (p || "").replace(/^[A-Za-z]--/, "").split("-").slice(-2).join("-"); }
+
+let sessions = [], cur = null, curAgent = null;
+const RISKS = ["low", "medium", "high", "critical"];
+const ACCESS = ["Read", "Write", "Execute", "Network", "System", "Privileged"];
+// Timeline filters survive switching agents.
+const filters = {text: "", toolsOnly: false, minRisk: "low", access: ""};
+
+function riskPill(risk, text) { return el("span", {class: "risk " + risk, text: text || risk}); }
+function riskCounts(counts, minRisk) {
+  const out = [];
+  for (const r of ["critical", "high", "medium"]) {
+    if (RISKS.indexOf(r) >= RISKS.indexOf(minRisk || "medium") && counts && counts[r])
+      out.push(riskPill(r, counts[r] + " " + r));
+  }
+  return out;
+}
+function labelTags(lab) {
+  if (!lab) return null;
+  const box = el("span", {class: "tags"});
+  if (lab.internal) { box.append(el("span", {class: "acc internal", text: "internal"})); return box; }
+  if (lab.risk !== "low") box.append(riskPill(lab.risk));
+  for (const a of lab.access) box.append(el("span", {class: "acc " + a, text: a}));
+  if (lab.unclassified) box.append(el("span", {class: "acc internal", text: "?", title: "No rule matched: " + lab.unclassified_programs.join(", ")}));
+  return box;
+}
+function passesFilters(it) {
+  const lab = it.labels;
+  if (filters.minRisk !== "low" || filters.access) {
+    if (it.kind !== "tool" || !lab || lab.internal) return false;
+    if (RISKS.indexOf(lab.risk) < RISKS.indexOf(filters.minRisk)) return false;
+    if (filters.access && !lab.access.includes(filters.access)) return false;
+  }
+  if (filters.toolsOnly && it.kind !== "tool") return false;
+  if (filters.text && !JSON.stringify(it).toLowerCase().includes(filters.text)) return false;
+  return true;
+}
+async function loadRulesStatus() {
+  try {
+    const st = await api("/api/rules");
+    if (st.errors && st.errors.length) {
+      const b = $("banner"); b.hidden = false;
+      b.textContent = "Some labeling rules could not be loaded:\n" + st.errors.join("\n");
+    }
+  } catch (e) { /* viewer still works without labels status */ }
+}
+
+async function loadSessions() {
+  try { sessions = await api("/api/sessions"); renderSessions(); }
+  catch (e) { $("sessList").textContent = "Could not load sessions: " + e.message; }
+}
+function renderSessions() {
+  const q = $("q").value.trim().toLowerCase(), only = $("onlySub").checked;
+  const box = $("sessList"); box.className = ""; box.replaceChildren();
+  const rows = sessions.filter(s => (!only || s.subagents > 0) &&
+    (!q || ((s.title || "") + " " + s.project + " " + s.session_id).toLowerCase().includes(q)));
+  if (!rows.length) { box.className = "empty"; box.textContent = "No sessions."; return; }
+  for (const s of rows) {
+    const sel = cur && cur.session_id === s.session_id;
+    box.append(el("div", {class: "sess" + (sel ? " sel" : ""), onclick: () => openSession(s)},
+      el("div", {class: "t", dir: "auto", text: s.title || s.session_id}),
+      el("div", {class: "meta"},
+        el("span", {text: projectName(s.project)}),
+        el("span", {text: fmtDate(s.mtime * 1000)}),
+        s.subagents ? el("span", {class: "pill", text: s.subagents + " subagent" + (s.subagents > 1 ? "s" : "")}) : null,
+        s.hook_events ? el("span", {class: "pill main", text: s.hook_events + " hook events"}) : null)));
+  }
+}
+
+async function openSession(s) {
+  $("treeBody").className = "empty"; $("treeBody").textContent = "Loading…";
+  $("detailBody").className = "empty"; $("detailBody").textContent = "Pick an agent.";
+  try {
+    cur = await api("/api/session?" + qs({project: s.project, id: s.session_id}));
+    cur.hook_events = s.hook_events;
+    renderSessions(); renderTree(); openAgent("main");
+  } catch (e) { $("treeBody").textContent = "Could not load: " + e.message; }
+}
+
+function renderTree() {
+  const box = $("treeBody"); box.className = ""; box.replaceChildren();
+  box.append(el("div", {class: "shead"},
+    el("div", {class: "t", dir: "auto", text: cur.title || cur.session_id}),
+    el("div", {class: "meta"},
+      el("span", {text: cur.cwd || ""}),
+      cur.git_branch ? el("span", {text: "⎇ " + cur.git_branch}) : null,
+      el("span", {text: dur(cur.first_ts, cur.last_ts)}),
+      cur.max_risk && cur.max_risk !== "low" ? riskPill(cur.max_risk, "highest risk: " + cur.max_risk) : null,
+      cur.hook_events ? el("span", {class: "pill main", text: cur.hook_events + " hook events"}) : null)));
+  const kids = {};
+  for (const a of cur.agents) (kids[a.parent] = kids[a.parent] || []).push(a);
+  for (const list of Object.values(kids)) list.sort((x, y) => (x.first_ts || "").localeCompare(y.first_ts || ""));
+  const walk = (parent, depth) => {
+    for (const a of kids[parent] || []) {
+      box.append(nodeEl(a, depth));
+      walk(a.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+}
+function nodeEl(a, depth) {
+  const isMain = a.id === "main";
+  return el("div", {class: "node" + (curAgent === a.id ? " sel" : ""), "data-id": a.id,
+                    style: `padding-left:${12 + depth * 20}px`, onclick: () => openAgent(a.id)},
+    el("div", {class: "d", dir: "auto"},
+      depth ? el("span", {class: "branch", text: "└"}) : null,
+      el("span", {class: "pill" + (isMain ? " main" : ""), text: a.type}), " ",
+      document.createTextNode(isMain ? "Main agent" : a.description)),
+    el("div", {class: "meta"},
+      el("span", {text: a.tool_count + " tool calls"}),
+      a.error_count ? el("span", {class: "pill err", text: a.error_count + " errors"}) : null,
+      ...riskCounts(a.risk_counts),
+      el("span", {text: dur(a.first_ts, a.last_ts)}),
+      a.background ? el("span", {text: "background"}) : null,
+      a.parent_known === false ? el("span", {class: "pill err", text: "parent not found"}) : null));
+}
+
+async function openAgent(id) {
+  curAgent = id;
+  for (const n of document.querySelectorAll(".node")) n.classList.toggle("sel", n.dataset.id === id);
+  const box = $("detailBody"); box.className = "empty"; box.textContent = "Loading…";
+  try {
+    const a = await api("/api/agent?" + qs({project: cur.project, session: cur.session_id, id}));
+    if (curAgent === id) renderAgent(a);
+  } catch (e) { box.textContent = "Could not load: " + e.message; }
+}
+
+function renderAgent(a) {
+  const box = $("detailBody"); box.className = ""; box.replaceChildren();
+  const parent = cur.agents.find(x => x.id === a.parent);
+  box.append(el("div", {class: "detail-head"},
+    el("h2", {dir: "auto", text: a.id === "main" ? "Main agent" : a.description}),
+    el("div", {class: "meta"},
+      el("span", {class: "pill" + (a.id === "main" ? " main" : ""), text: a.type}),
+      a.id !== "main" ? el("span", {text: "id " + a.id}) : null,
+      parent ? el("span", {}, "started by ", el("button", {class: "link", text: parent.id === "main" ? "main agent" : parent.description, onclick: () => openAgent(parent.id)})) : null,
+      el("span", {text: fmtDate(a.first_ts) + " · " + dur(a.first_ts, a.last_ts)}))));
+  if (a.prompt) box.append(block("Instructions it received", a.prompt));
+  if (a.result && a.id !== "main") box.append(block("What it reported back", a.result));
+
+  if (a.risk_counts) {
+    const rc = riskCounts(a.risk_counts);
+    if (rc.length) box.append(el("div", {class: "toolbar"}, el("span", {text: "Labeled tool calls:"}), ...rc));
+  }
+
+  const filter = el("input", {type: "search", placeholder: "Filter activity…", value: filters.text});
+  const toolsOnly = el("input", {type: "checkbox"});
+  toolsOnly.checked = filters.toolsOnly;
+  const minRisk = el("select", {title: "Minimum risk"},
+    ...[["low", "Any risk"], ["medium", "Medium and up"], ["high", "High and up"], ["critical", "Critical only"]]
+      .map(([v, t]) => el("option", {value: v, text: t})));
+  minRisk.value = filters.minRisk;
+  const access = el("select", {title: "Kind of access"}, el("option", {value: "", text: "Any access"}),
+    ...ACCESS.map(v => el("option", {value: v, text: v})));
+  access.value = filters.access;
+  const count = el("span");
+  box.append(el("div", {class: "toolbar"}, filter, minRisk, access,
+    el("label", {class: "chk"}, toolsOnly, "tool calls only"), count));
+  const tl = el("div", {class: "tl"});
+  box.append(tl);
+  // Newest first, by timestamp (transcript order is not always time order).
+  const ordered = a.items.map((it, i) => [it, i])
+    .sort((x, y) => (y[0].ts || "").localeCompare(x[0].ts || "") || y[1] - x[1])
+    .map(([it]) => it);
+  const draw = () => {
+    filters.text = filter.value.trim().toLowerCase();
+    filters.toolsOnly = toolsOnly.checked;
+    filters.minRisk = minRisk.value;
+    filters.access = access.value;
+    tl.replaceChildren();
+    let shown = 0;
+    for (const it of ordered) {
+      if (!passesFilters(it)) continue;
+      if (++shown > 3000) { tl.append(el("div", {class: "empty", text: "Showing the newest 3000. Use the filters to see older entries."})); break; }
+      tl.append(itemEl(it));
+    }
+    count.textContent = `${Math.min(shown, 3000)} of ${a.items.length} entries`;
+    if (!shown) tl.append(el("div", {class: "empty", text: "Nothing matches these filters."}));
+  };
+  filter.addEventListener("input", draw);
+  for (const c of [toolsOnly, minRisk, access]) c.addEventListener("change", draw);
+  draw();
+}
+
+function block(title, text) {
+  return el("div", {class: "block"}, el("div", {class: "h"}, el("span", {text: title})), el("pre", {dir: "auto", text}));
+}
+
+function itemEl(it) {
+  if (it.kind !== "tool") {
+    const say = el("div", {class: "say clamp" + (it.kind === "prompt" ? " prompt" : ""), dir: "auto", text: it.text,
+                           title: "Click to expand", onclick: (e) => e.currentTarget.classList.toggle("clamp")});
+    return el("div", {class: "it " + it.kind},
+      el("div", {class: "row", style: "cursor:default"},
+        el("span", {class: "time", text: fmtTime(it.ts)}),
+        el("span", {class: "name", text: it.kind === "prompt" ? "message in" : "agent said"})),
+      say);
+  }
+  const lab = it.labels;
+  const riskCls = lab && !lab.internal && lab.risk !== "low" ? " r-" + lab.risk : "";
+  const node = el("div", {class: "it tool" + riskCls + (it.is_error ? " err" : "") + (it.spawned_agent ? " spawn" : "")});
+  const body = el("div", {class: "body"},
+    lab && !lab.internal && lab.reasons.length ? el("div", {class: "block"},
+      el("div", {class: "h"}, el("span", {text: "Why this label"}), riskPill(lab.risk)),
+      el("ul", {class: "reasons"}, ...lab.reasons.map(r => el("li", {},
+        riskPill(r.risk), " ", document.createTextNode(r.text), " ",
+        r.rule ? el("span", {class: "rid", text: "(" + r.rule + ")"}) : null)))) : null,
+    block("Input", it.input || ""),
+    block(it.is_error ? "Result (error)" : "Result", it.result == null ? "(no result recorded)" : it.result));
+  node.append(
+    el("div", {class: "row", onclick: () => node.classList.toggle("open")},
+      el("span", {class: "time", text: fmtTime(it.ts)}),
+      el("span", {class: "name", text: it.name}),
+      labelTags(lab),
+      el("span", {class: "sum", dir: "auto", text: it.summary || ""}),
+      it.is_error ? el("span", {class: "pill err", text: "error"}) : null,
+      it.spawned_agent ? el("button", {class: "link", text: "open subagent →",
+        onclick: (e) => { e.stopPropagation(); openAgent(it.spawned_agent); }}) : null),
+    body);
+  return node;
+}
+
+$("q").addEventListener("input", renderSessions);
+$("onlySub").addEventListener("change", renderSessions);
+loadSessions();
+loadRulesStatus();
+</script>
+</body>
+</html>
